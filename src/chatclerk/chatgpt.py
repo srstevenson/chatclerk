@@ -193,7 +193,8 @@ def _dat_image_extension(asset_file: Path) -> str | None:
                 return extension
 
     try:
-        signature = asset_file.read_bytes()[:8]
+        with asset_file.open("rb") as stream:
+            signature = stream.read(8)
     except OSError:
         logger.debug("Could not read asset file: %s", asset_file)
         return None
@@ -314,10 +315,12 @@ def _process_multimodal_content(
                 transcript = part.get("text", "")
                 if isinstance(transcript, str) and (stripped := transcript.strip()):
                     content_items.append(stripped)
+            else:
+                content_items.append(_format_export_data(part))
         elif isinstance(part, str) and (stripped := part.strip()):
             content_items.append(stripped)
 
-    if content_items or image_list:
+    if content_items or image_list or metadata.get("attachments"):
         content = "\n\n".join(content_items) if content_items else ""
         content = clean_text(content)
 
@@ -349,7 +352,7 @@ def _process_regular_content(
     content = clean_text(content)
     content_stripped = content.strip()
 
-    if content_stripped:
+    if content_stripped or metadata.get("attachments"):
         return Message(role, content_stripped, timestamp, metadata)
 
     return None
@@ -558,9 +561,19 @@ def _process_message_content(
     content_type = content_obj.get("content_type", "")
     timestamp = message.get("create_time")
 
-    if content_type == "user_editable_context":
-        logger.debug("Skipping user context message")
-        return None
+    if content_type == "thoughts":
+        thoughts = []
+        for thought in content_obj.get("thoughts", []):
+            summary = thought.get("summary", "")
+            text = thought.get("content", "")
+            if not text:
+                text = "\n".join(thought.get("chunks") or [])
+            thoughts.append("\n\n".join(value for value in [summary, text] if value))
+        content = "\n\n".join(thoughts)
+        return Message(role, f"### Thinking\n\n{content}", timestamp, metadata)
+
+    if content_type == "reasoning_recap":
+        return Message(role, content_obj.get("content", ""), timestamp, metadata)
 
     if content_type == "multimodal_text":
         return _process_multimodal_content(
@@ -570,7 +583,10 @@ def _process_message_content(
     if content_type == "code":
         return _process_code_content(content_obj, role, metadata, timestamp)
 
-    return _process_regular_content(content_obj, role, metadata, timestamp)
+    if content_type == "text":
+        return _process_regular_content(content_obj, role, metadata, timestamp)
+
+    return Message(role, _format_export_data(content_obj), timestamp, metadata)
 
 
 def _extract_message_from_node(
@@ -663,9 +679,10 @@ def _traverse_message_tree(
         root_ids = [
             node_id for node_id, node in mapping.items() if node.get("parent") is None
         ]
+        root_ids.extend(mapping)
 
-    for root_id in root_ids:
-        _visit(root_id)
+    for node_id in root_ids:
+        _visit(node_id)
 
     return messages
 
@@ -857,6 +874,7 @@ def _format_message(
     citation_registry: CitationRegistry,
     conversation_id: str = "",
     image_index_offset: int = 0,
+    asset_links: dict[str, str] | None = None,
 ) -> str:
     """Format a single message as Markdown.
 
@@ -865,6 +883,7 @@ def _format_message(
         citation_registry: Document-wide Markdown footnote registry.
         conversation_id: The conversation ID for constructing image paths.
         image_index_offset: Starting index for numbering images in this message.
+        asset_links: Exported library files indexed by their identifiers.
 
     Returns:
         The formatted message as a Markdown string.
@@ -913,18 +932,23 @@ def _format_message(
     if citations := _format_citations(message.metadata, citation_registry):
         content_parts.append(citations)
 
+    content_parts.extend(_format_attachments(message.metadata, asset_links or {}))
+
     content = "\n\n".join(content_parts)
     return f"{header}{timestamp_str}\n\n{content}"
 
 
 def _convert_to_markdown(
-    conversation: dict[str, Any], user_dir: Path
+    conversation: dict[str, Any],
+    user_dir: Path,
+    asset_links: dict[str, str] | None = None,
 ) -> tuple[str, list[ImageInfo]]:
     """Convert a ChatGPT conversation to Markdown format.
 
     Args:
         conversation: Dictionary containing the conversation data.
         user_dir: Path to the user directory containing exported images.
+        asset_links: Exported library files indexed by their identifiers.
 
     Returns:
         A tuple containing the formatted Markdown string and a list of
@@ -963,7 +987,7 @@ def _convert_to_markdown(
     image_counter = 0
     for message in messages:
         message_block = _format_message(
-            message, citation_registry, conversation_id, image_counter
+            message, citation_registry, conversation_id, image_counter, asset_links
         )
         if message_block:
             message_blocks.append(message_block)
@@ -975,7 +999,12 @@ def _convert_to_markdown(
     if footnotes := citation_registry.format_definitions():
         messages_section = f"{messages_section}\n\n{footnotes}"
 
-    return f"{header}\n{messages_section}", all_images
+    export_data = _format_export_data(conversation)
+    files = _format_asset_links(conversation, asset_links or {})
+    return (
+        f"{header}\n{messages_section}{files}\n\n## Export data\n\n{export_data}\n",
+        all_images,
+    )
 
 
 def _copy_conversation_images(
@@ -1013,30 +1042,235 @@ def _copy_conversation_images(
         logger.debug("Copied image: %s -> %s", source_file.name, dest_file.name)
 
 
-def _has_content(conversation: dict[str, Any], user_dir: Path) -> bool:
-    """Check whether a conversation contains meaningful content.
+def _format_attachments(
+    metadata: dict[str, Any], asset_links: dict[str, str]
+) -> list[str]:
+    """Link attachment files and identify binaries missing from the export."""
+    lines = []
+    for attachment in metadata.get("attachments", []):
+        name = attachment.get("name", attachment.get("id", "Attachment"))
+        link = asset_links.get(attachment.get("id", "")) or asset_links.get(
+            attachment.get("library_file_id", "")
+        )
+        lines.append(
+            f"*Attachment:* [{name}]({link})"
+            if link
+            else f"*Attachment:* {name} (file not included in the export)"
+        )
+    return lines
 
-    Args:
-        conversation: Dictionary containing the conversation data.
-        user_dir: Path to the user directory containing exported images.
 
-    Returns:
-        `True` if the conversation has a title and messages, otherwise `False`.
-    """
-    if conversation.get("title", "").strip():
-        mapping = conversation.get("mapping", {})
-        messages = _traverse_message_tree(mapping, user_dir)
-        return len(messages) > 0
+def _format_asset_links(data: object, asset_links: dict[str, str]) -> str:
+    """Link library files referenced anywhere in a conversation or report."""
+    if not asset_links:
+        return ""
+    links: dict[str, str] = {}
 
-    return False
+    def _visit(value: object) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                _visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                _visit(item)
+        elif isinstance(value, str):
+            identifier = value.removeprefix("sediment://")
+            link = asset_links.get(identifier)
+            if link:
+                links[link] = identifier
+
+    _visit(data)
+    if not links:
+        return ""
+    return "\n\n## Files\n\n" + "\n".join(
+        f"- [{identifier}]({link})" for link, identifier in links.items()
+    )
+
+
+def _format_export_data(data: object) -> str:
+    """Preserve export fields as JSON, including text containing Markdown fences."""
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    longest_run = max(
+        (match.end() - match.start() for match in re.finditer(r"`+", text)), default=0
+    )
+    fence = "`" * max(3, longest_run + 1)
+    return f"{fence}json\n{text}\n{fence}"
+
+
+def _load_conversations(input_dir: Path) -> list[dict[str, Any]]:
+    """Load the logical conversation file, including manifest-listed shards."""
+    manifest_path = input_dir.joinpath("export_manifest.json")
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text())
+        filenames = (
+            manifest.get("logical_files", {})
+            .get("conversations.json", {})
+            .get("files", [])
+        )
+    else:
+        filenames = []
+    if not filenames:
+        filenames = (
+            ["conversations.json"]
+            if input_dir.joinpath("conversations.json").is_file()
+            else [path.name for path in sorted(input_dir.glob("conversations-*.json"))]
+        )
+    if not filenames:
+        msg = "No conversation files found in the export"
+        raise FileNotFoundError(msg)
+    conversations: list[dict[str, Any]] = []
+    input_root = input_dir.resolve()
+    for filename in filenames:
+        path = input_dir.joinpath(filename).resolve()
+        if not path.is_relative_to(input_root):
+            msg = "Conversation manifest path is outside the export directory"
+            raise ValueError(msg)
+        conversations.extend(json.loads(path.read_text()))
+    return conversations
+
+
+def _export_library_report(
+    source: Path, destination: Path, user_dir: Path, asset_links: dict[str, str]
+) -> None:
+    """Render a standalone Deep Research report and preserve its source data."""
+    data = json.loads(source.read_text())
+    registry = CitationRegistry()
+    blocks = [f"# {data.get('title', 'Deep Research')}"]
+    report = _build_deep_research_message(
+        {}, {"widget_state": json.dumps(data.get("widget_state", {}))}, user_dir
+    )
+    if report is not None:
+        blocks.append(_format_message(report, registry, asset_links=asset_links))
+    blocks.append("## Research activity")
+    for activity in data.get("activity_messages", []):
+        message = _process_message_content(
+            activity,
+            activity.get("author", {}).get("role", "tool"),
+            activity.get("metadata", {}),
+            user_dir,
+        )
+        if message is not None:
+            blocks.append(_format_message(message, registry, asset_links=asset_links))
+    blocks.append("## Source searches")
+    blocks.append(_format_export_data(data.get("source_searches", [])))
+    if definitions := registry.format_definitions():
+        blocks.append(definitions)
+    blocks.extend(["## Export data", _format_export_data(data)])
+    blocks.append(_format_asset_links(data, asset_links))
+    destination.write_text("\n\n".join(blocks) + "\n")
+
+
+def _library_asset_extension(source: Path, record: dict[str, Any]) -> str:
+    """Recover a library asset's extension without trusting exported filenames."""
+    extension = record.get("file_extension")
+    if isinstance(extension, str) and re.fullmatch(r"[A-Za-z0-9]+", extension):
+        return f".{extension.lower()}"
+    if image_extension := _dat_image_extension(source):
+        return image_extension
+    if record.get("mime_type") == "application/json":
+        return ".json"
+    return source.suffix
+
+
+def _export_library(
+    input_dir: Path, output_dir: Path, user_dir: Path
+) -> dict[str, str]:
+    """Copy library assets and render standalone Deep Research reports."""
+    input_root = input_dir.resolve()
+    output_root = output_dir.resolve()
+    library_path = input_dir.joinpath("library_files.json")
+    records = json.loads(library_path.read_text()) if library_path.is_file() else []
+    records_by_id = {record["file_id"]: record for record in records}
+    asset_links: dict[str, str] = {}
+    library_dir = output_dir.joinpath("library")
+    library_dir.mkdir(exist_ok=True)
+    lines = ["# File library"]
+    for source in sorted(input_dir.rglob("*")):
+        if not source.is_file() or source.suffix in {".json", ".html"}:
+            continue
+        source_path = source.resolve()
+        if source_path.is_relative_to(output_root) or not source_path.is_relative_to(
+            input_root
+        ):
+            continue
+        relative = source.relative_to(input_dir)
+        destination = library_dir.joinpath(relative)
+        record = records_by_id.get(source.stem, {})
+        if source.suffix == ".dat":
+            destination = destination.with_suffix(
+                _library_asset_extension(source, record)
+            )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        link = destination.relative_to(output_dir).as_posix()
+        asset_links[source.stem] = link
+        asset_links[relative.as_posix()] = link
+        library_id = record.get("id")
+        library_id = (
+            library_id.get("id") if isinstance(library_id, dict) else library_id
+        )
+        if isinstance(library_id, str):
+            asset_links[library_id] = link
+        lines.append(f"- [{source.name}]({link})")
+    report_asset_links = {
+        key: Path(link).relative_to("library").as_posix()
+        for key, link in asset_links.items()
+    }
+    for record in records:
+        if record.get("library_artifact_type") == "deep_research_report":
+            link = asset_links.get(record["file_id"])
+            if link:
+                source = input_dir.joinpath(f"{record['file_id']}.dat")
+                report_path = output_dir.joinpath(link).with_suffix(".md")
+                _export_library_report(
+                    source, report_path, user_dir, report_asset_links
+                )
+                report_link = report_path.relative_to(output_dir).as_posix()
+                lines.append(f"- [Deep Research report]({report_link})")
+    for record in records:
+        label = record.get("file_name", record["file_id"])
+        link = asset_links.get(record["file_id"])
+        lines.append(
+            f"\n## {label}\n\n"
+            + (f"[File]({link})" if link else "File not included in the export.")
+            + f"\n\n{_format_export_data(record)}"
+        )
+    output_dir.joinpath("library.md").write_text("\n".join(lines) + "\n")
+    return asset_links
+
+
+def _export_metadata(input_dir: Path, output_dir: Path) -> None:
+    """Preserve account settings, manifests and other supplementary JSON files."""
+    input_root = input_dir.resolve()
+    output_root = output_dir.resolve()
+    for source in sorted(input_dir.rglob("*.json")):
+        relative = source.relative_to(input_dir)
+        if relative == Path("ads.json") or (
+            source.parent == input_dir
+            and (
+                source.name == "conversations.json"
+                or source.name.startswith("conversations-")
+            )
+        ):
+            continue
+        source_path = source.resolve()
+        if source_path.is_relative_to(output_root) or not source_path.is_relative_to(
+            input_root
+        ):
+            continue
+        data = json.loads(source.read_text())
+        destination = output_dir.joinpath("metadata", relative).with_suffix(".md")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(
+            f"# {relative.as_posix()}\n\n{_format_export_data(data)}\n"
+        )
 
 
 def main() -> None:
     """Convert ChatGPT conversation exports to Markdown files.
 
-    Reads `conversations.json` from the input directory, converts each
-    conversation with content to Markdown, and writes the results to the output
-    directory along with any associated images.
+    Read conversations and supplementary export files, preserving all fields
+    alongside readable messages, file attachments and library reports.
     """
     parser = build_argument_parser("chatgpt.com")
     args = parser.parse_args(namespace=Args())
@@ -1044,9 +1278,9 @@ def main() -> None:
     log_level = logging.DEBUG if args.verbose else logging.INFO
     logging.basicConfig(level=log_level, format="[%(levelname)-8s] %(message)s")
 
-    conversations_path = args.input_dir.joinpath("conversations.json")
-    with conversations_path.open() as f:
-        conversations = json.load(f)
+    if args.input_dir.resolve().is_relative_to(args.output_dir.resolve()):
+        parser.error("output directory must not contain the input directory")
+    conversations = _load_conversations(args.input_dir)
 
     logger.info("Loaded %d conversations", len(conversations))
 
@@ -1054,23 +1288,19 @@ def main() -> None:
     logger.info("Found user directory: %s", user_dir)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    exported_count = 0
-    skipped_count = 0
+    asset_links = _export_library(args.input_dir, args.output_dir, user_dir)
+    _export_metadata(args.input_dir, args.output_dir)
 
     for conversation in conversations:
-        if not _has_content(conversation, user_dir):
-            conv_id = conversation.get("conversation_id") or conversation.get(
-                "id", "unknown"
-            )
-            logger.debug("Skipping empty conversation (%s)", conv_id)
-            skipped_count += 1
-            continue
-
         conversation_id = conversation.get("conversation_id") or conversation.get(
             "id", "unknown"
         )
-        md_content, images = _convert_to_markdown(conversation, user_dir)
+        if Path(conversation_id).name != conversation_id or conversation_id in {
+            ".",
+            "..",
+        }:
+            parser.error("conversation identifier must be a filename")
+        md_content, images = _convert_to_markdown(conversation, user_dir, asset_links)
         output_file = args.output_dir.joinpath(f"{conversation_id}.md")
         output_file.write_text(md_content)
 
@@ -1079,8 +1309,4 @@ def main() -> None:
                 conversation_id, images, args.output_dir, user_dir
             )
 
-        exported_count += 1
-
-    logger.info(
-        "Export complete: %d exported, %d skipped", exported_count, skipped_count
-    )
+    logger.info("Export complete: %d exported", len(conversations))
