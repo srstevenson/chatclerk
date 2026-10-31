@@ -22,7 +22,7 @@ class Args(argparse.Namespace):
 
 
 def build_argument_parser(
-    service: Literal["chatgpt.com", "claude.ai", "grok.com", "kagi.com"],
+    service: Literal["chatgpt.com", "claude.ai", "kagi.com"],
     *,
     input_arg: str = "--input-dir",
     input_help: str | None = None,

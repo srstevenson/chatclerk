@@ -10,7 +10,6 @@ dependencies = []
 [project.scripts]
 chatclerk-chatgpt = "chatclerk.chatgpt:main"
 chatclerk-claude = "chatclerk.claude:main"
-chatclerk-grok = "chatclerk.grok:main"
 chatclerk-kagi = "chatclerk.kagi:main"
 
 [build-system]

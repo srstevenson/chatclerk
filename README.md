@@ -1,7 +1,7 @@
 # chatclerk
 
 chatclerk converts LLM chat exports to directories of Markdown files. It
-supports [ChatGPT], [Claude], [Grok], and [Kagi Assistant] exports, and
+supports [ChatGPT], [Claude], and [Kagi Assistant] exports, and
 preserves conversation structure, metadata, and associated assets such as
 generated images, artefacts, and file attachments.
 
@@ -30,9 +30,9 @@ cd chatclerk
 uv tool install .
 ```
 
-This will install the `chatclerk-chatgpt`, `chatclerk-claude`, `chatclerk-grok`,
-and `chatclerk-kagi` executables into `~/.local/bin`. Ensure `~/.local/bin` is
-in your shell's `PATH`.
+This will install the `chatclerk-chatgpt`, `chatclerk-claude`, and
+`chatclerk-kagi` executables into `~/.local/bin`. Ensure `~/.local/bin` is in
+your shell's `PATH`.
 
 ## Usage
 
@@ -67,18 +67,6 @@ where the export includes them. Unrecognised tool inputs and populated metadata
 fields are saved as fenced JSON; interactive widgets are preserved as source. If
 `memories.json` is present, conversation memory and memory files are saved to
 `memories.md`.
-
-### Grok
-
-To convert a Grok export, download your data from <https://grok.com/?_s=data>
-and extract the archive. Then run:
-
-```sh
-chatclerk-grok -i /path/to/grok-export -o grok-logs
-```
-
-This converts all conversations to Markdown files in the `grok-logs` directory.
-Artefacts and file attachments are saved to subdirectories.
 
 ### Kagi Assistant
 
@@ -115,7 +103,6 @@ make fmt lint
 
 [ChatGPT]: https://chatgpt.com/
 [Claude]: https://claude.ai/
-[Grok]: https://grok.com/
 [isync]: https://isync.sourceforge.io/
 [Kagi Assistant]: https://kagi.com/assistant
 [OfflineIMAP]: https://github.com/OfflineIMAP/offlineimap3
