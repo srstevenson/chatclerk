@@ -7,9 +7,14 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
+from urllib.parse import quote
 
 from chatclerk.argparse import Args, build_argument_parser
-from chatclerk.datetime import iso_timestamp_to_str, unix_timestamp_to_str
+from chatclerk.datetime import (
+    conversation_filename,
+    iso_timestamp_to_str,
+    unix_timestamp_to_str,
+)
 
 DEEP_RESEARCH_RESOURCE_PREFIX: Final = "/Deep Research App/"
 DEEP_RESEARCH_CONNECTOR_ID: Final = "connector_openai_deep_research"
@@ -872,7 +877,7 @@ def _format_deep_research(message: Message) -> str | None:
 def _format_message(
     message: Message,
     citation_registry: CitationRegistry,
-    conversation_id: str = "",
+    image_subdir: str = "",
     image_index_offset: int = 0,
     asset_links: dict[str, str] | None = None,
 ) -> str:
@@ -881,7 +886,7 @@ def _format_message(
     Args:
         message: The message to format.
         citation_registry: Document-wide Markdown footnote registry.
-        conversation_id: The conversation ID for constructing image paths.
+        image_subdir: The conversation's image subdirectory.
         image_index_offset: Starting index for numbering images in this message.
         asset_links: Exported library files indexed by their identifiers.
 
@@ -913,8 +918,8 @@ def _format_message(
         for i, image_info in enumerate(message.images):
             image_num = image_index_offset + i + 1
 
-            if conversation_id:
-                image_path = f"{conversation_id}/{image_info.filename}"
+            if image_subdir:
+                image_path = f"{image_subdir}/{image_info.filename}"
             else:
                 image_path = image_info.filename
 
@@ -922,7 +927,7 @@ def _format_message(
             height_str = str(image_info.height) if image_info.height else "unknown"
             image_md = (
                 f"![Generated Image {image_num} "
-                f"({width_str}x{height_str})]({image_path})"
+                f"({width_str}x{height_str})]({quote(image_path)})"
             )
             content_parts.append(image_md)
 
@@ -941,6 +946,7 @@ def _format_message(
 def _convert_to_markdown(
     conversation: dict[str, Any],
     user_dir: Path,
+    image_subdir: str,
     asset_links: dict[str, str] | None = None,
 ) -> tuple[str, list[ImageInfo]]:
     """Convert a ChatGPT conversation to Markdown format.
@@ -948,6 +954,7 @@ def _convert_to_markdown(
     Args:
         conversation: Dictionary containing the conversation data.
         user_dir: Path to the user directory containing exported images.
+        image_subdir: The conversation's image subdirectory.
         asset_links: Exported library files indexed by their identifiers.
 
     Returns:
@@ -987,7 +994,7 @@ def _convert_to_markdown(
     image_counter = 0
     for message in messages:
         message_block = _format_message(
-            message, citation_registry, conversation_id, image_counter, asset_links
+            message, citation_registry, image_subdir, image_counter, asset_links
         )
         if message_block:
             message_blocks.append(message_block)
@@ -1008,12 +1015,12 @@ def _convert_to_markdown(
 
 
 def _copy_conversation_images(
-    conversation_id: str, images: list[ImageInfo], output_dir: Path, user_dir: Path
+    image_subdir: str, images: list[ImageInfo], output_dir: Path, user_dir: Path
 ) -> None:
     """Copy conversation images to a subdirectory in the output location.
 
     Args:
-        conversation_id: The conversation identifier for naming the subdirectory.
+        image_subdir: The conversation's image subdirectory.
         images: List of `ImageInfo` objects.
         output_dir: Base output directory for processed conversations.
         user_dir: Path to the user directory containing source images.
@@ -1021,7 +1028,7 @@ def _copy_conversation_images(
     if not images:
         return
 
-    image_dir = output_dir.joinpath(conversation_id)
+    image_dir = output_dir.joinpath(image_subdir)
     image_dir.mkdir(exist_ok=True)
 
     for image_info in images:
@@ -1300,13 +1307,17 @@ def main() -> None:
             "..",
         }:
             parser.error("conversation identifier must be a filename")
-        md_content, images = _convert_to_markdown(conversation, user_dir, asset_links)
-        output_file = args.output_dir.joinpath(f"{conversation_id}.md")
+        output_file = args.output_dir.joinpath(
+            conversation_filename(conversation.get("create_time"), conversation_id)
+        )
+        md_content, images = _convert_to_markdown(
+            conversation, user_dir, output_file.stem, asset_links
+        )
         output_file.write_text(md_content)
 
         if images:
             _copy_conversation_images(
-                conversation_id, images, args.output_dir, user_dir
+                output_file.stem, images, args.output_dir, user_dir
             )
 
     logger.info("Export complete: %d exported", len(conversations))

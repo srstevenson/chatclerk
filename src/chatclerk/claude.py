@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 from chatclerk.argparse import Args, build_argument_parser
-from chatclerk.datetime import iso_timestamp_to_str
+from chatclerk.datetime import conversation_filename, iso_timestamp_to_str
 
 logger: Final = logging.getLogger(__name__)
 
@@ -736,7 +736,9 @@ def main() -> None:
 
         uuid = conversation["uuid"]
         md_content = _convert_to_markdown(conversation)
-        output_file = args.output_dir.joinpath(f"{uuid}.md")
+        output_file = args.output_dir.joinpath(
+            conversation_filename(conversation.get("created_at"), uuid)
+        )
         output_file.write_text(md_content)
 
         exported_count += 1

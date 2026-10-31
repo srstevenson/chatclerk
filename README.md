@@ -10,9 +10,9 @@ control, to provide indefinite access independent of LLM service uptime or
 account closure, like you might archive emails from webmail services with
 [isync] or [OfflineIMAP].
 
-Each conversation is saved as a Markdown file named after its unique identifier,
-with metadata, timestamps, and messages formatted by role. Associated assets are
-saved in subdirectories matching the conversation filename.
+Each conversation is saved as `YYYY-MM-DD HH.MM.SS UUID.md`, using its creation
+time in UTC and unique identifier. Files include metadata, timestamps, and
+messages formatted by role.
 
 ## Installation
 

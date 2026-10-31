@@ -6,7 +6,7 @@ from html import unescape
 from typing import Any, Final, cast
 
 from chatclerk.argparse import Args, build_argument_parser
-from chatclerk.datetime import iso_timestamp_to_str
+from chatclerk.datetime import conversation_filename, iso_timestamp_to_str
 
 logger: Final = logging.getLogger(__name__)
 
@@ -344,7 +344,9 @@ def main() -> None:
             continue
 
         md_content = _convert_to_markdown(conversation_export)
-        output_file = args.output_dir / f"{conversation_id}.md"
+        output_file = args.output_dir / conversation_filename(
+            conversation.get("created_at"), conversation_id
+        )
         output_file.write_text(md_content, encoding="utf-8")
 
         exported_count += 1
