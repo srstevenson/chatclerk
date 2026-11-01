@@ -1006,12 +1006,8 @@ def _convert_to_markdown(
     if footnotes := citation_registry.format_definitions():
         messages_section = f"{messages_section}\n\n{footnotes}"
 
-    export_data = _format_export_data(conversation)
     files = _format_asset_links(conversation, asset_links or {})
-    return (
-        f"{header}\n{messages_section}{files}\n\n## Export data\n\n{export_data}\n",
-        all_images,
-    )
+    return f"{header}\n{messages_section}{files}\n", all_images
 
 
 def _copy_conversation_images(
@@ -1139,7 +1135,7 @@ def _load_conversations(input_dir: Path) -> list[dict[str, Any]]:
 def _export_library_report(
     source: Path, destination: Path, user_dir: Path, asset_links: dict[str, str]
 ) -> None:
-    """Render a standalone Deep Research report and preserve its source data."""
+    """Render a standalone Deep Research report as Markdown."""
     data = json.loads(source.read_text())
     registry = CitationRegistry()
     blocks = [f"# {data.get('title', 'Deep Research')}"]
@@ -1162,7 +1158,6 @@ def _export_library_report(
     blocks.append(_format_export_data(data.get("source_searches", [])))
     if definitions := registry.format_definitions():
         blocks.append(definitions)
-    blocks.extend(["## Export data", _format_export_data(data)])
     blocks.append(_format_asset_links(data, asset_links))
     destination.write_text("\n\n".join(blocks) + "\n")
 
