@@ -3,8 +3,8 @@ name = "chatclerk"
 version = "0.1.0"
 description = "Convert LLM chat exports to Markdown, preserving conversation structure and artefacts."
 readme = "README.md"
-authors = [{ name = "Scott Stevenson", email = "scott@stevenson.io" }]
 requires-python = ">=3.15"
+authors = [{ name = "Scott Stevenson", email = "scott@stevenson.io" }]
 dependencies = []
 
 [project.scripts]
@@ -12,12 +12,12 @@ chatclerk-chatgpt = "chatclerk.chatgpt:main"
 chatclerk-claude = "chatclerk.claude:main"
 chatclerk-kagi = "chatclerk.kagi:main"
 
+[dependency-groups]
+dev = ["ruff>=0.14.2", "ty>=0.0.18"]
+
 [build-system]
 requires = ["uv_build>=0.9.5,<0.10.0"]
 build-backend = "uv_build"
-
-[dependency-groups]
-dev = ["ruff>=0.14.2", "ty>=0.0.18"]
 
 [tool.ruff]
 target-version = "py315"
@@ -29,8 +29,8 @@ skip-magic-trailing-comma = true
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
-  "COM812", # Trailing comma missing
-  "CPY001", # Missing copyright notice
+  "COM812",  # Trailing comma missing
+  "CPY001",  # Missing copyright notice
 ]
 
 [tool.ruff.lint.flake8-tidy-imports]
